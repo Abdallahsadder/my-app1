@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Illume</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { font-family: 'Inter', sans-serif; direction: ltr; }
+  .book-card:hover { transform: scale(1.02); transition: 0.2s; }
+  .star-btn { font-size: 1.2rem; cursor: pointer; transition: 0.15s; }
+  .loading { text-align: center; padding: 2rem; color: #374151; }
+</style>
+</head>
+<body class="bg-gray-100 p-6">
+
+<!-- Header -->
+<div class="max-w-6xl mx-auto mb-6 flex justify-between items-center">
+  <h1 class="text-3xl font-bold">Illume</h1>
+  <div class="flex gap-3">
+    <button id="homeBtn" class="px-4 py-2 bg-indigo-600 text-white rounded">Home</button>
+    <button id="openFavoritesBtn" class="px-4 py-2 bg-yellow-500 text-white rounded">Favorites ★</button>
+  </div>
+</div>
+
+<!-- HOME -->
+<div id="homeView" class="max-w-6xl mx-auto">
+
+  <!-- Controls: Search + Category + load fallback -->
+  <div class="mb-6 grid grid-cols-1 md:grid-cols-4 gap-4">
+    <input id="searchInput" type="text" placeholder="Search by title or author..." 
+           class="md:col-span-2 p-2 border border-gray-300 rounded w-full" />
+    <select id="categoryFilter" class="p-2 border border-gray-300 rounded">
+      <option value="all">All Categories</option>
+    </select>
+    <button id="loadFallbackBtn" class="p-2 bg-gray-200 rounded">Load Fallback (if needed)</button>
+  </div>
+
+  <!-- Grid of books -->
+  <div id="bookGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+    <div class="loading">Loading books...</div>
+  </div>
+</div>
+
+<!-- FAVORITES VIEW -->
+<div id="favoritesView" class="max-w-6xl mx-auto hidden">
+  <div class="flex justify-between items-center mb-4">
+    <h2 class="text-2xl font-bold">Favorite Books</h2>
+    <div class="flex gap-2">
+      <button id="backFromFavBtn" class="px-4 py-2 bg-gray-200 rounded">Back</button>
+      <button id="clearFavsBtn" class="px-4 py-2 bg-red-500 text-white rounded">Clear All</button>
+    </div>
+  </div>
+  <div id="favoritesGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6"></div>
+</div>
+
+<!-- DETAIL VIEW -->
+<div id="detailView" class="max-w-4xl mx-auto hidden">
+  <div class="mb-4">
+    <button id="backFromDetailBtn" class="px-4 py-2 bg-gray-200 rounded">Back</button>
+  </div>
+  <div class="flex gap-6">
+    <img id="detailImage" src="" alt="book image" class="w-48 h-64 object-cover rounded shadow" />
+    <div class="flex-1">
+      <h2 id="detailTitle" class="text-2xl font-bold mb-2"></h2>
+      <p id="detailAuthor" class="text-gray-600 mb-1"></p>
+      <p id="detailPublished" class="text-gray-500 mb-3"></p>
+      <p id="detailCategory" class="text-gray-500 mb-3"></p>
+      <p id="detailDesc" class="text-gray-700 mb-6"></p>
+
+      <div class="flex items-center gap-3">
+        <button id="readBtn" class="px-4 py-2 bg-green-500 text-white rounded">Read Book</button>
+        <button id="downloadBtn" class="px-4 py-2 bg-blue-500 text-white rounded">Download Book</button>
+        <button id="detailFavoriteBtn" class="star-btn text-gray-400" title="Add to Favorites">★</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+// ===== storage helpers =====
+const FAV_KEY = 'my_e_library_favorites';
+function loadFavorites(){ try{ const r = localStorage.getItem(FAV_KEY); return r ? JSON.parse(r) : []; }catch(e){console.error(e); return []; } }
+function saveFavorites(a){ localStorage.setItem(FAV_KEY, JSON.stringify(a)); }
+function isFavoriteById(id){ return loadFavorites().some(b=>b.id===id); }
+function addFavorite(book){ const f = loadFavorites(); if(!f.some(b=>b.id===book.id)){ f.push(book); saveFavorites(f); } }
+function removeFavoriteById(id){ let f = loadFavorites(); f = f.filter(b=>b.id!==id); saveFavorites(f); }
+
+// ===== UI refs =====
+const homeView = document.getElementById('homeView');
+const favoritesView = document.getElementById('favoritesView');
+const detailView = document.getElementById('detailView');
+
+const bookGrid = document.getElementById('bookGrid');
+const favoritesGrid = document.getElementById('favoritesGrid');
+
+const searchInput = document.getElementById('searchInput');
+const categoryFilter = document.getElementById('categoryFilter');
+
+const openFavoritesBtn = document.getElementById('openFavoritesBtn');
+const homeBtn = document.getElementById('homeBtn');
+const backFromFavBtn = document.getElementById('backFromFavBtn');
+const clearFavsBtn = document.getElementById('clearFavsBtn');
+
+const backFromDetailBtn = document.getElementById('backFromDetailBtn');
+
+const detailTitle = document.getElementById('detailTitle');
+const detailImage = document.getElementById('detailImage');
+const detailDesc = document.getElementById('detailDesc');
+const detailAuthor = document.getElementById('detailAuthor');
+const detailPublished = document.getElementById('detailPublished');
+const detailCategory = document.getElementById('detailCategory');
+
+const readBtn = document.getElementById('readBtn');
+const downloadBtn = document.getElementById('downloadBtn');
+const detailFavoriteBtn = document.getElementById('detailFavoriteBtn');
+
+const loadFallbackBtn = document.getElementById('loadFallbackBtn');
+
+// ===== global books =====
+let books = []; // from API or fallback
+
+// ===== fallback books (used when API fails or empty) =====
+const fallbackBooks = [
+  { id: 'bk-1984', title: '1984', author: 'George Orwell', category: 'Dystopia', published: '1949', image: 'https://via.placeholder.com/200x300?text=1984', description: 'A dystopian novel about a society ruled by a totalitarian government.', readLink: '#' },
+  { id: 'bk-sapiens', title: 'Sapiens', author: 'Yuval Noah Harari', category: 'History', published: '2011', image: 'https://via.placeholder.com/200x300?text=Sapiens', description: 'A brief history of humankind.', readLink: '#' },
+  { id: 'bk-gatsby', title: 'The Great Gatsby', author: 'F. Scott Fitzgerald', category: 'Novel', published: '1925', image: 'https://via.placeholder.com/200x300?text=Gatsby', description: 'A story about love, ambition, and corruption in the Roaring Twenties.', readLink: '#' },
+  { id: 'bk-mock', title: 'To Kill a Mockingbird', author: 'Harper Lee', category: 'Novel', published: '1960', image: 'https://via.placeholder.com/200x300?text=Mockingbird', description: 'A novel about racial injustice and justice in the American South.', readLink: '#' },
+  { id: 'bk-pragprog', title: 'Clean Code', author: 'Robert C. Martin', category: 'Programming', published: '2008', image: 'https://via.placeholder.com/200x300?text=Clean+Code', description: 'Principles for writing clean, maintainable code.', readLink: '#' },
+  { id: 'bk-js', title: 'You Don\'t Know JS', author: 'Kyle Simpson', category: 'Programming', published: '2015', image: 'https://via.placeholder.com/200x300?text=YDkJS', description: 'An in-depth book series about JavaScript.', readLink: '#' },
+  { id: 'bk-odyssey', title: 'The Odyssey', author: 'Homer', category: 'Epic', published: '800BC', image: 'https://via.placeholder.com/200x300?text=Odyssey', description: 'An ancient Greek epic poem about Odysseus\'s journey home.', readLink: '#' },
+  { id: 'bk-stoic', title: 'Meditations', author: 'Marcus Aurelius', category: 'Philosophy', published: '180', image: 'https://via.placeholder.com/200x300?text=Meditations', description: 'Philosophical thoughts on Stoicism from the emperor Marcus Aurelius.', readLink: '#' },
+  { id: 'bk-pride', title: 'Pride and Prejudice', author: 'Jane Austen', category: 'Romance', published: '1813', image: 'https://via.placeholder.com/200x300?text=Pride', description: 'A novel about love and social class in early 19th-century England.', readLink: '#' },
+  { id: 'bk-homo', title: 'Homo Deus', author: 'Yuval Noah Harari', category: 'Futurology', published: '2015', image: 'https://via.placeholder.com/200x300?text=Homo+Deus', description: 'A future-gazing look at humanity\'s ambitions and technology.', readLink: '#' }
+];
+
+// ===== fetch from Google Books API with fallback handling =====
+function fetchBooksFromAPI() {
+  bookGrid.innerHTML = '<div class="loading">Loading books from Google Books...</div>';
+  fetch('https://www.googleapis.com/books/v1/volumes?q=programming&maxResults=40')
+    .then(r => r.json())
+    .then(data => {
+      const items = data.items || [];
+      if (!items.length) {
+        console.warn('Google Books returned no items - using fallback.');
+        books = fallbackBooks.slice();
+        renderBookGrid();
+        populateCategoryFilter();
+        return;
+      }
+      books = items.map(item => {
+        const info = item.volumeInfo || {};
+        const img = (info.imageLinks && (info.imageLinks.thumbnail || info.imageLinks.smallThumbnail)) || 'https://via.placeholder.com/200x300?text=No+Image';
+        return {
+          id: item.id || ('gapi-' + Math.random().toString(36).slice(2,9)),
+          title: info.title || 'No title',
+          author: (info.authors && info.authors.join(', ')) || 'Unknown',
+          category: (info.categories && info.categories[0]) || 'General',
+          published: (info.publishedDate && info.publishedDate.split('-')[0]) || 'Unknown',
+          image: img,
+          description: info.description || 'No description available.',
+          readLink: info.infoLink || '#'
+        };
+      });
+      renderBookGrid();
+      populateCategoryFilter();
+    })
+    .catch(err => {
+      console.error('Fetch failed:', err);
+      books = fallbackBooks.slice();
+      renderBookGrid();
+      populateCategoryFilter();
+    });
+}
+
+// Initial call
+fetchBooksFromAPI();
+
+// Button to manually load fallback
+loadFallbackBtn.addEventListener('click', () => {
+  books = fallbackBooks.slice();
+  renderBookGrid();
+  populateCategoryFilter();
+  // Using custom message box instead of alert
+  const messageBox = document.createElement('div');
+  messageBox.className = 'fixed inset-0 flex items-center justify-center bg-black bg-opacity-50 z-50';
+  messageBox.innerHTML = `
+    <div class="bg-white p-6 rounded-lg shadow-lg text-center">
+      <p class="mb-4">Fallback book collection loaded.</p>
+      <button onclick="this.parentElement.parentElement.remove()" class="px-4 py-2 bg-indigo-600 text-white rounded">OK</button>
+    </div>
+  `;
+  document.body.appendChild(messageBox);
+});
+
+// ===== render home grid =====
+function renderBookGrid() {
+  bookGrid.innerHTML = '';
+  const q = searchInput.value.trim().toLowerCase();
+  const sel = categoryFilter.value;
+
+  const visible = books.filter(book => {
+    const matchQ = book.title.toLowerCase().includes(q) || book.author.toLowerCase().includes(q);
+    const matchCat = sel === 'all' || book.category === sel;
+    return matchQ && matchCat;
+  });
+
+  if (visible.length === 0) {
+    bookGrid.innerHTML = '<p class="text-gray-600">No matching books found.</p>';
+    return;
+  }
+
+  visible.forEach(book => {
+    const card = document.createElement('div');
+    card.className = 'bg-white rounded-lg shadow-lg p-4 flex flex-col items-start cursor-pointer book-card';
+    const favClass = isFavoriteById(book.id) ? 'text-yellow-400' : 'text-gray-300';
+
+    card.innerHTML = `
+      <div class="w-full flex justify-between items-start gap-2 mb-2">
+        <img src="${book.image}" alt="${escapeHtml(book.title)}" class="w-28 h-40 object-cover rounded shadow mr-2" />
+        <div class="flex-1">
+          <h3 class="font-semibold text-lg">${escapeHtml(book.title)}</h3>
+          <p class="text-gray-500 text-sm mt-1">Author: ${escapeHtml(book.author)}</p>
+          <p class="text-gray-500 text-xs mt-1">Published: ${escapeHtml(book.published)}</p>
+          <p class="text-gray-500 text-xs mt-1">Category: ${escapeHtml(book.category)}</p>
+        </div>
+      </div>
+      <div class="w-full flex justify-between items-center mt-2">
+        <button class="px-3 py-1 bg-blue-200 rounded text-blue-700 view-details-btn">View Details</button>
+        <div class="flex items-center gap-2">
+          <span class="star-btn ${favClass} card-star" title="Add/Remove from Favorites">★</span>
+        </div>
+      </div>
+    `;
+
+    card.querySelector('.view-details-btn').addEventListener('click', (e) => {
+      e.stopPropagation();
+      openDetail(book);
+    });
+    card.querySelector('.card-star').addEventListener('click', (e) => {
+      e.stopPropagation();
+      toggleFavorite(book);
+      renderBookGrid();
+    });
+    card.addEventListener('click', () => openDetail(book));
+    bookGrid.appendChild(card);
+  });
+}
+
+// ===== helpers =====
+function escapeHtml(s){ return String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;'); }
+function populateCategoryFilter(){
+  const cats = ['all', ...new Set(books.map(b=>b.category))];
+  categoryFilter.innerHTML = '<option value="all">All Categories</option>';
+  cats.forEach(c => { if(c==='all') return; const o=document.createElement('option'); o.value=c; o.textContent=c; categoryFilter.appendChild(o); });
+}
+searchInput.addEventListener('input', renderBookGrid);
+categoryFilter.addEventListener('change', renderBookGrid);
+
+// ===== favorites view =====
+openFavoritesBtn.addEventListener('click', () => { showView('favorites'); renderFavoritesGrid(); });
+homeBtn.addEventListener('click', () => { showView('home'); renderBookGrid(); });
+backFromFavBtn.addEventListener('click', () => { showView('home'); renderBookGrid(); });
+backFromDetailBtn.addEventListener('click', () => { showView('home'); renderBookGrid(); });
+
+clearFavsBtn.addEventListener('click', () => {
+  // Using custom message box instead of confirm
+  const messageBox = document.createElement('div');
+  messageBox.className = 'fixed inset-0 flex items-center justify-center bg-black bg-opacity-50 z-50';
+  messageBox.innerHTML = `
+    <div class="bg-white p-6 rounded-lg shadow-lg text-center">
+      <p class="mb-4">Are you sure you want to clear all favorite books?</p>
+      <div class="flex justify-center gap-4">
+        <button id="confirmClear" class="px-4 py-2 bg-red-500 text-white rounded">Yes, Clear</button>
+        <button onclick="this.parentElement.parentElement.parentElement.remove()" class="px-4 py-2 bg-gray-200 rounded">Cancel</button>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(messageBox);
+  document.getElementById('confirmClear').addEventListener('click', () => {
+    saveFavorites([]);
+    renderFavoritesGrid();
+    renderBookGrid();
+    messageBox.remove();
+  });
+});
+
+function renderFavoritesGrid(){
+  const favs = loadFavorites();
+  favoritesGrid.innerHTML = '';
+  if(!favs.length){ favoritesGrid.innerHTML = '<p class="text-gray-600">No books added to favorites yet.</p>'; return; }
+  favs.forEach(book=>{
+    const card = document.createElement('div');
+    card.className = 'bg-white rounded-lg shadow-lg p-4 flex flex-col items-start cursor-pointer book-card';
+    card.innerHTML = `
+      <div class="w-full flex justify-between items-start gap-2 mb-2">
+        <img src="${book.image}" alt="${escapeHtml(book.title)}" class="w-28 h-40 object-cover rounded shadow mr-2" />
+        <div class="flex-1">
+          <h3 class="font-semibold text-lg">${escapeHtml(book.title)}</h3>
+          <p class="text-gray-500 text-sm mt-1">Author: ${escapeHtml(book.author)}</p>
+          <p class="text-gray-500 text-xs mt-1">Published: ${escapeHtml(book.published)}</p>
+          <p class="text-gray-500 text-xs mt-1">Category: ${escapeHtml(book.category)}</p>
+        </div>
+      </div>
+      <div class="w-full flex justify-between items-center mt-2">
+        <button class="px-3 py-1 bg-blue-200 rounded text-blue-700 view-details-fav">View Details</button>
+        <div class="flex items-center gap-2">
+          <button class="px-3 py-1 bg-red-500 text-white rounded remove-fav-btn">Remove</button>
+        </div>
+      </div>
+    `;
+    card.querySelector('.view-details-fav').addEventListener('click', (e)=>{ e.stopPropagation(); openDetail(book); });
+    card.querySelector('.remove-fav-btn').addEventListener('click', (e)=>{ e.stopPropagation(); removeFavoriteById(book.id); renderFavoritesGrid(); renderBookGrid(); });
+    card.addEventListener('click', ()=> openDetail(book));
+    favoritesGrid.appendChild(card);
+  });
+}
+
+// ===== detail view =====
+function openDetail(book){
+  detailTitle.textContent = book.title;
+  detailImage.src = book.image;
+  detailDesc.innerHTML = book.description || 'No description available.';
+  detailAuthor.textContent = 'Author: ' + book.author;
+  detailPublished.textContent = 'Published: ' + book.published;
+  detailCategory.textContent = 'Category: ' + book.category;
+
+  readBtn.onclick = () => {
+    if(book.readLink && book.readLink!=='#') {
+      window.open(book.readLink,'_blank');
+    } else {
+      const messageBox = document.createElement('div');
+      messageBox.className = 'fixed inset-0 flex items-center justify-center bg-black bg-opacity-50 z-50';
+      messageBox.innerHTML = `
+        <div class="bg-white p-6 rounded-lg shadow-lg text-center">
+          <p class="mb-4">No read link available.</p>
+          <button onclick="this.parentElement.parentElement.remove()" class="px-4 py-2 bg-indigo-600 text-white rounded">OK</button>
+        </div>
+      `;
+      document.body.appendChild(messageBox);
+    }
+  };
+  downloadBtn.onclick = () => {
+    const messageBox = document.createElement('div');
+    messageBox.className = 'fixed inset-0 flex items-center justify-center bg-black bg-opacity-50 z-50';
+    messageBox.innerHTML = `
+      <div class="bg-white p-6 rounded-lg shadow-lg text-center">
+        <p class="mb-4">Download feature is not available at the moment.</p>
+        <button onclick="this.parentElement.parentElement.remove()" class="px-4 py-2 bg-indigo-600 text-white rounded">OK</button>
+      </div>
+    `;
+    document.body.appendChild(messageBox);
+  };
+
+  const favNow = isFavoriteById(book.id);
+  detailFavoriteBtn.style.color = favNow ? 'gold' : 'gray';
+  detailFavoriteBtn.title = favNow ? 'Remove from Favorites' : 'Add to Favorites';
+
+  detailFavoriteBtn.onclick = () => {
+    if (isFavoriteById(book.id)) {
+      removeFavoriteById(book.id);
+      detailFavoriteBtn.style.color = 'gray';
+      detailFavoriteBtn.title = 'Add to Favorites';
+    } else {
+      addFavorite({
+        id: book.id, title: book.title, author: book.author, category: book.category,
+        published: book.published, image: book.image, description: book.description, readLink: book.readLink
+      });
+      detailFavoriteBtn.style.color = 'gold';
+      detailFavoriteBtn.title = 'Remove from Favorites';
+    }
+    renderBookGrid();
+    if (!favoritesView.classList.contains('hidden')) renderFavoritesGrid();
+  };
+
+  showView('detail');
+}
+
+// toggle favorite quick helper
+function toggleFavorite(book){
+  if(isFavoriteById(book.id)) removeFavoriteById(book.id);
+  else addFavorite({
+    id: book.id, title: book.title, author: book.author, category: book.category,
+    published: book.published, image: book.image, description: book.description, readLink: book.readLink
+  });
+}
+
+// show view
+function showView(name){
+  homeView.classList.add('hidden');
+  favoritesView.classList.add('hidden');
+  detailView.classList.add('hidden');
+  if(name==='home') homeView.classList.remove('hidden');
+  if(name==='favorites') favoritesView.classList.remove('hidden');
+  if(name==='detail') detailView.classList.remove('hidden');
+}
+
+// start by showing the home page
+showView('home');
+
+</script>
+</body>
+</html>
